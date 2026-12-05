@@ -19,9 +19,10 @@ venv/
 ENV/
 env/
 
-# IDE / Editor
+# IDE / Editor & Firmware build cache
 .vscode/
 .idea/
+.pio/
 
 # Audio / Media / Runtime temp files
 *.mp3
