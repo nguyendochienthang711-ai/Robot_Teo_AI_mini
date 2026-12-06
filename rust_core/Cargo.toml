@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = [
+    "teo-hw-gateway",
+    "teo-audio-daemon",
+    "teo-fast-core",
+]
+
+[workspace.package]
+edition = "2021"

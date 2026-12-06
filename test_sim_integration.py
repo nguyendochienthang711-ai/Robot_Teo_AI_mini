@@ -148,6 +148,92 @@ class TestSimIntegration(unittest.TestCase):
             stop_event.set()
             server_thread.join(timeout=1.0)
 
+    def test_05_rust_gateway_cross_language_hmac_and_fallback(self):
+        """Kiểm tra tương thích chữ ký HMAC-SHA256 hai chiều giữa Python và teo-hw-gateway.exe."""
+        import os
+        import subprocess
+        from pathlib import Path
+        import gateway_client
+
+        # 1. Graceful fallback when gateway is offline
+        gateway_client.reset_probe_cache()
+        self.assertIsNone(gateway_client.send_motion_bundle("wave_greeting", 2.0, 120))
+
+        exe_path = Path("rust_core/target/release/teo-hw-gateway.exe")
+        if not exe_path.exists():
+            exe_path = Path("rust_core/target/debug/teo-hw-gateway.exe")
+        if not exe_path.exists():
+            self.skipTest("teo-hw-gateway binary not built yet")
+
+        # Pick free ephemeral loopback ports for WS and mock UDP sim
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tmp_u:
+            tmp_u.bind(("127.0.0.1", 0))
+            sim_port = tmp_u.getsockname()[1]
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tmp_t:
+            tmp_t.bind(("127.0.0.1", 0))
+            ws_port = tmp_t.getsockname()[1]
+
+        sim_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sim_sock.bind(("127.0.0.1", sim_port))
+        sim_sock.settimeout(1.5)
+
+        env = os.environ.copy()
+        env["TEO_GW_WS_ADDR"] = f"127.0.0.1:{ws_port}"
+        env["TEO_SIM_UDP_ADDR"] = f"127.0.0.1:{sim_port}"
+        env["TEO_GW_UDP_BIND"] = "127.0.0.1:0"
+
+        proc = subprocess.Popen(
+            [str(exe_path)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        old_ws_env = os.environ.get("TEO_GW_WS_ADDR")
+        os.environ["TEO_GW_WS_ADDR"] = f"127.0.0.1:{ws_port}"
+        gateway_client.reset_probe_cache()
+
+        try:
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if gateway_client.is_gateway_available(timeout=0.05):
+                    break
+                gateway_client.reset_probe_cache()
+                time.sleep(0.05)
+            self.assertTrue(gateway_client.is_gateway_available(), "Rust gateway failed to start")
+
+            ok = gateway_client.send_motion_bundle("wave_greeting", duration=2.0, bpm=120, target="sim")
+            self.assertTrue(ok)
+
+            raw, gw_udp_addr = sim_sock.recvfrom(2048)
+            pkt = json.loads(raw.decode("utf-8"))
+            self.assertEqual(pkt.get("motion"), "wave_greeting")
+            # Python verify_wifi_packet MUST verify Rust's canonical-JSON HMAC signature
+            valid, reason = verify_wifi_packet(
+                pkt,
+                expected_role="laptop_controller",
+                required_permission="motion_cmd",
+            )
+            self.assertTrue(valid, f"Python rejected Rust HMAC signature: {reason}")
+
+            # Python signs a robot_node packet and sends it back to Rust gateway UDP
+            touch_pkt = sign_wifi_packet(
+                {"id": "py_touch_1", "event": "touch_confirm"},
+                role="robot_node",
+            )
+            sim_sock.sendto(json.dumps(touch_pkt).encode("utf-8"), gw_udp_addr)
+        finally:
+            if old_ws_env is None:
+                os.environ.pop("TEO_GW_WS_ADDR", None)
+            else:
+                os.environ["TEO_GW_WS_ADDR"] = old_ws_env
+            gateway_client.reset_probe_cache()
+            sim_sock.close()
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
 
 if __name__ == "__main__":
     unittest.main()

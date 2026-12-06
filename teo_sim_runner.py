@@ -145,6 +145,11 @@ def apply_motion_bundle(data, t: float, state: dict):
         l_arm = -0.25 + 0.15 * math.sin(3.0 * t)
         r_arm = -0.25 - 0.15 * math.sin(3.0 * t)
 
+    elif motion == "__cmd_vel__":
+        vx = max(-0.5, min(0.5, float(state.get("vel_vx", 0.0))))
+        vy = max(-0.5, min(0.5, float(state.get("vel_vy", 0.0))))
+        omega_rot = max(-3.0, min(3.0, float(state.get("vel_w", 0.0))))
+
     elif motion == "spin_around":
         omega_rot = 3.2
         l_arm, r_arm = -0.7, -0.7
@@ -197,6 +202,22 @@ def apply_motion_bundle(data, t: float, state: dict):
                     "Kích hoạt phanh khẩn cấp & lùi an toàn!"
                 )
                 state["last_cliff_alert"] = now
+                udp_sock = state.get("_udp_sock")
+                ctrl_addr = state.get("_last_ctrl_addr")
+                if udp_sock is not None and ctrl_addr is not None:
+                    try:
+                        cliff_pkt = sign_wifi_packet(
+                            {
+                                "id": f"cliff_{int(now * 1000)}",
+                                "event": "cliff_alert",
+                                "sensor_mask": 2,
+                                "source": "sim",
+                            },
+                            role="robot_node",
+                        )
+                        udp_sock.sendto(json.dumps(cliff_pkt).encode("utf-8"), ctrl_addr)
+                    except OSError:
+                        pass
             # Phanh tức thì và đẩy nhẹ ngược về phía tâm bàn
             world_vx = -px * 0.6
             world_vy = -py * 0.6
@@ -295,6 +316,7 @@ def main():
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((UDP_IP, UDP_PORT))
     sock.setblocking(False)
+    current_state["_udp_sock"] = sock
 
     xml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teo_walle.xml")
     model = mujoco.MjModel.from_xml_path(xml_path)
@@ -336,6 +358,8 @@ def main():
                     print(f"🚫 [Sim Security Blocked]: Từ chối gói UDP không hợp lệ ({reason})")
                     continue
 
+                current_state["_last_ctrl_addr"] = addr
+
                 if pkt_type == "state_sync":
                     current_state["agent_state"] = str(cmd.get("state", "IDLE"))
                     current_state["eye_mood"] = str(cmd.get("eye_mood", "relaxed_blink"))
@@ -357,6 +381,22 @@ def main():
                         sock.sendto(json.dumps(ack_pkt).encode("utf-8"), addr)
                     except OSError:
                         pass
+
+                if cmd.get("cmd") == "vel":
+                    ttl_sec = max(0.05, min(3.0, float(cmd.get("ttl_ms", 400)) / 1000.0))
+                    vx_cmd = float(cmd.get("vx", 0.0))
+                    vy_cmd = float(cmd.get("vy", 0.0))
+                    w_cmd = float(cmd.get("w", 0.0))
+                    if vx_cmd == 0.0 and vy_cmd == 0.0 and w_cmd == 0.0:
+                        current_state["motion"] = "idle"
+                        current_state["end_time"] = 0.0
+                    else:
+                        current_state["motion"] = "__cmd_vel__"
+                        current_state["vel_vx"] = vx_cmd
+                        current_state["vel_vy"] = vy_cmd
+                        current_state["vel_w"] = w_cmd
+                        current_state["end_time"] = time.time() + ttl_sec
+                    continue
 
                 motion = str(cmd.get("motion", "idle"))
                 bpm = max(60, min(160, int(cmd.get("bpm", 120))))

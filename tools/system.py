@@ -20,7 +20,7 @@ import psutil
 
 import config
 from config import PIPER_PROFILES, UDP_SIM_TARGET
-from tools.common import update_json
+from tools.common import load_json, update_json
 from tools.guardrails import sign_wifi_packet, verify_wifi_packet
 
 if sys.platform == "win32":
@@ -113,6 +113,21 @@ def build_motion(motion: str, duration: Any, bpm: Any, is_omni: bool = False) ->
 
 def send_motion_to_3d_sim(motion: str, duration: float = 3.0, bpm: int = 120, timeout: float = 0.4) -> bool:
     """Send HMAC-SHA256 signed UDP motion packet to 3D MuJoCo sim / ESP32-S3 with authenticated 2-way ACK."""
+    try:
+        import gateway_client
+
+        gw_res = gateway_client.send_motion_bundle(
+            motion=motion,
+            duration=duration,
+            bpm=bpm,
+            target="sim",
+            timeout=timeout,
+        )
+        if gw_res is not None:
+            return gw_res
+    except Exception:
+        pass
+
     msg_id = uuid.uuid4().hex[:8]
     signed_pkt = sign_wifi_packet(
         {
@@ -371,3 +386,81 @@ def tool_doi_giong_noi_teo(args: dict) -> str:
 
     label = VOICE_LABELS[voice]
     return f"Đã đổi giọng nói của em sang chế độ {label} theo ý sếp."
+
+
+def tool_dieu_chinh_am_luong_teo(args: dict) -> str:
+    """Adjust or inspect Teo robot's speaker volume (0..100%) with persistence and live sync."""
+    action = str((args or {}).get("thao_tac") or "").strip().lower()
+    raw_pct = (args or {}).get("muc_phan_tram")
+    current = max(0, min(100, int(getattr(config, "ROBOT_VOLUME", 45))))
+
+    if action == "xem":
+        if current == 0:
+            return "Hiện em đang tắt tiếng loa ở mức không phần trăm ạ."
+        return f"Âm lượng loa của em hiện đang ở mức {current} phần trăm ạ."
+
+    new_vol = current
+    prev_save: int | None = None
+
+    if action == "dat_muc":
+        if raw_pct is None:
+            return "ERROR missing_volume: specify muc_phan_tram between 0 and 100 for dat_muc."
+        try:
+            new_vol = max(0, min(100, int(raw_pct)))
+        except (TypeError, ValueError):
+            return "ERROR invalid_volume: muc_phan_tram must be an integer between 0 and 100."
+    elif action == "tang":
+        try:
+            step = int(raw_pct) if raw_pct is not None else 15
+        except (TypeError, ValueError):
+            step = 15
+        step = max(1, min(100, step))
+        new_vol = min(100, current + step)
+    elif action == "giam":
+        try:
+            step = int(raw_pct) if raw_pct is not None else 15
+        except (TypeError, ValueError):
+            step = 15
+        step = max(1, min(100, step))
+        new_vol = max(0, current - step)
+    elif action == "tat_tieng":
+        if current > 0:
+            prev_save = current
+        new_vol = 0
+    elif action == "mo_tieng":
+        if current > 0:
+            new_vol = current
+        else:
+            settings_data = load_json(config.SETTINGS_FILE, {})
+            restored = settings_data.get("robot_volume_prev", 45) if isinstance(settings_data, dict) else 45
+            try:
+                new_vol = max(10, min(100, int(restored)))
+            except (TypeError, ValueError):
+                new_vol = 45
+    else:
+        return "ERROR unknown_action: thao_tac must be dat_muc, tang, giam, tat_tieng, mo_tieng, or xem."
+
+    def _save_settings(s: dict) -> None:
+        if prev_save is not None:
+            s["robot_volume_prev"] = prev_save
+        s["robot_volume"] = new_vol
+
+    try:
+        update_json(config.SETTINGS_FILE, {}, _save_settings)
+    except Exception as e:
+        log.warning("Failed persisting robot_volume: %s", e)
+
+    try:
+        import audio_io
+
+        new_vol = audio_io.apply_volume_change(new_vol)
+    except Exception:
+        config.ROBOT_VOLUME = new_vol
+
+    if new_vol == 0:
+        return "Em đã tắt tiếng loa của em theo lệnh sếp rồi nhé."
+    if action == "tang":
+        return f"Em đã tăng âm lượng loa lên mức {new_vol} phần trăm cho sếp nghe rõ hơn rồi ạ."
+    if action == "giam":
+        return f"Em đã giảm âm lượng loa xuống mức {new_vol} phần trăm cho êm tai hơn rồi ạ."
+    return f"Em đã chỉnh âm lượng loa của em về mức {new_vol} phần trăm rồi ạ."

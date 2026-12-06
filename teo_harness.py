@@ -207,6 +207,24 @@ class TeoStateMachine:
 
     def _broadcast_state_udp(self, entry: dict[str, Any], profile: dict[str, Any]) -> bool:
         """Send non-blocking HMAC-SHA256 signed state_sync packet to 3D Sim / ESP32."""
+        try:
+            import gateway_client
+
+            gw_res = gateway_client.send_state_sync(
+                {
+                    "state": entry["state"],
+                    "eye_mood": profile["eye_mood"],
+                    "eye_rgba": list(profile["eye_rgba"]),
+                    "arm_pose": list(profile["arm_pose"]),
+                    "wheel_locked": entry["wheel_locked"],
+                },
+                target="sim",
+            )
+            if gw_res is not None:
+                return gw_res
+        except Exception:
+            pass
+
         pkt = sign_wifi_packet(
             {
                 "id": f"st_{uuid.uuid4().hex[:8]}",

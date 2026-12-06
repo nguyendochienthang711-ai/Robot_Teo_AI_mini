@@ -1,0 +1,10 @@
+[package]
+name = "teo-fast-core"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "teo_fast_core"
+crate-type = ["rlib"]
+
+[dependencies]

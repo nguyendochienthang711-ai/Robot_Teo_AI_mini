@@ -52,6 +52,7 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     "dong_ho_tap_trung_pomodoro": ToolSpec(risk="write", untrusted_output=False),
     "tra_cuu_thong_tin_truc_tuyen": ToolSpec(risk="read", untrusted_output=True),
     "ghi_nho_thong_tin_dai_han": ToolSpec(risk="write", untrusted_output=False),
+    "dieu_chinh_am_luong_teo": ToolSpec(risk="write", untrusted_output=False),
 }
 
 
@@ -74,6 +75,8 @@ def risk_of(func_name: str, args: dict) -> Risk:
         return "write"
     if func_name == "dong_ho_tap_trung_pomodoro":
         return "read" if action == "xem_trang_thai" else "write"
+    if func_name == "dieu_chinh_am_luong_teo":
+        return "read" if action == "xem" else "write"
 
     spec = TOOL_SPECS.get(func_name)
     return spec.risk if spec else "read"

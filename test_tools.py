@@ -33,6 +33,7 @@ class TestTeoToolsFullSuite(unittest.TestCase):
         self.orig_timers = config.TIMERS_FILE
         self.orig_settings = config.SETTINGS_FILE
         self.orig_tts = config.TTS_MODE
+        self.orig_vol = config.ROBOT_VOLUME
         self.orig_allowed = config.ALLOWED_DOC_DIRS
         self.orig_cache = config.CACHE_DIR
 
@@ -52,6 +53,7 @@ class TestTeoToolsFullSuite(unittest.TestCase):
         config.TIMERS_FILE = self.orig_timers
         config.SETTINGS_FILE = self.orig_settings
         config.TTS_MODE = self.orig_tts
+        config.ROBOT_VOLUME = self.orig_vol
         config.ALLOWED_DOC_DIRS = self.orig_allowed
         config.CACHE_DIR = self.orig_cache
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
@@ -60,11 +62,12 @@ class TestTeoToolsFullSuite(unittest.TestCase):
     # 0. PROMPTS, SCHEMAS & TOKEN OPTIMIZATION
     # ==========================================================================
     def test_00_prompts_are_english_and_schema_count(self):
-        self.assertEqual(len(TOOLS_SCHEMA), 12)
+        self.assertEqual(len(TOOLS_SCHEMA), 13)
         expected_names = {
             "quan_ly_cong_viec",
             "kiem_tra_suc_khoe_laptop",
             "doi_giong_noi_teo",
+            "dieu_chinh_am_luong_teo",
             "doc_va_tom_tat_tai_lieu",
             "phat_nhac_va_dieu_khien_media",
             "dieu_khien_co_the_teo",
@@ -157,6 +160,63 @@ class TestTeoToolsFullSuite(unittest.TestCase):
         # Invalid voice rejected by schema
         res_invalid = execute_tool_call("doi_giong_noi_teo", json.dumps({"giong": "unknown_voice"}))
         self.assertIn("ERROR invalid_arguments", res_invalid)
+
+    # ==========================================================================
+    # 3B. ROBOT SPEAKER VOLUME CONTROL WITH PERSISTENCE & CALLBACK
+    # ==========================================================================
+    def test_03b_dieu_chinh_am_luong_teo(self):
+        import audio_io
+
+        config.ROBOT_VOLUME = 45
+        cb_events = []
+        audio_io.set_external_volume_callback(lambda pct: cb_events.append(pct))
+        try:
+            res_view = execute_tool_call("dieu_chinh_am_luong_teo", json.dumps({"thao_tac": "xem"}))
+            self.assertIn("45 phần trăm", res_view)
+
+            res_set = execute_tool_call(
+                "dieu_chinh_am_luong_teo",
+                json.dumps({"thao_tac": "dat_muc", "muc_phan_tram": 60}),
+            )
+            self.assertIn("60 phần trăm", res_set)
+            self.assertEqual(config.ROBOT_VOLUME, 60)
+
+            res_down = execute_tool_call(
+                "dieu_chinh_am_luong_teo",
+                json.dumps({"thao_tac": "giam", "muc_phan_tram": 20}),
+            )
+            self.assertIn("40 phần trăm", res_down)
+            self.assertEqual(config.ROBOT_VOLUME, 40)
+
+            res_up = execute_tool_call(
+                "dieu_chinh_am_luong_teo",
+                json.dumps({"thao_tac": "tang"}),
+            )
+            self.assertIn("55 phần trăm", res_up)
+            self.assertEqual(config.ROBOT_VOLUME, 55)
+
+            res_mute = execute_tool_call("dieu_chinh_am_luong_teo", json.dumps({"thao_tac": "tat_tieng"}))
+            self.assertIn("tắt tiếng", res_mute)
+            self.assertEqual(config.ROBOT_VOLUME, 0)
+
+            res_unmute = execute_tool_call("dieu_chinh_am_luong_teo", json.dumps({"thao_tac": "mo_tieng"}))
+            self.assertIn("55 phần trăm", res_unmute)
+            self.assertEqual(config.ROBOT_VOLUME, 55)
+
+            saved = load_json(config.SETTINGS_FILE, {})
+            self.assertEqual(saved.get("robot_volume"), 55)
+            self.assertEqual(cb_events, [60, 40, 55, 0, 55])
+
+            # Invalid bounds / missing percentage
+            res_oob = execute_tool_call(
+                "dieu_chinh_am_luong_teo",
+                json.dumps({"thao_tac": "dat_muc", "muc_phan_tram": 150}),
+            )
+            self.assertIn("ERROR invalid_arguments", res_oob)
+            res_missing = execute_tool_call("dieu_chinh_am_luong_teo", json.dumps({"thao_tac": "dat_muc"}))
+            self.assertIn("ERROR missing_volume", res_missing)
+        finally:
+            audio_io.set_external_volume_callback(None)
 
     # ==========================================================================
     # 4. DOCUMENTS: ALLOWLIST, SENTENCE CACHE & DIRECT TTS (TL-01, TL-08)

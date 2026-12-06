@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.parse
 import wave
+from typing import Callable
 import aiohttp
 import numpy as np
 import pygame
@@ -40,6 +41,42 @@ recognizer = sr.Recognizer()
 audio_play_lock = threading.RLock()
 _saved_volumes: dict[int, float] = {}
 _mixer_initialized = False
+_external_audio_sink: Callable[[bytes, threading.Event | None], None] | None = None
+_external_audio_stop: Callable[[], None] | None = None
+_external_volume_cb: Callable[[int], None] | None = None
+
+
+def set_external_audio_sink(
+    sink_fn: Callable[[bytes, threading.Event | None], None] | None,
+    stop_fn: Callable[[], None] | None = None,
+) -> None:
+    """Register or clear an optional external audio sink (e.g., ESP32-S3 Wi-Fi speaker bridge)."""
+    global _external_audio_sink, _external_audio_stop
+    _external_audio_sink = sink_fn
+    _external_audio_stop = stop_fn
+
+
+def set_external_volume_callback(cb: Callable[[int], None] | None) -> None:
+    """Register or clear a callback notified whenever Teo's robot speaker volume changes."""
+    global _external_volume_cb
+    _external_volume_cb = cb
+
+
+def apply_volume_change(percent: int) -> int:
+    """Clamp robot speaker volume (0..100%), update config, pygame mixer, and ESP32 bridge."""
+    clamped = max(0, min(100, int(percent)))
+    config.ROBOT_VOLUME = clamped
+    try:
+        if pygame.mixer.get_init():
+            pygame.mixer.music.set_volume(clamped / 100.0)
+    except Exception:
+        pass
+    if _external_volume_cb is not None:
+        try:
+            _external_volume_cb(clamped)
+        except Exception:
+            pass
+    return clamped
 
 
 def ensure_mixer_init() -> bool:
@@ -56,14 +93,16 @@ def ensure_mixer_init() -> bool:
         return False
 
 
-def _raw_play_audio_bytes_sync(audio_bytes: bytes, abort_event: threading.Event | None = None) -> None:
-    """Low-level thread-safe serialized playback on pygame.mixer.music (R-08)."""
+def _play_pygame_bytes_sync(audio_bytes: bytes, abort_event: threading.Event | None = None) -> None:
+    """Low-level thread-safe serialized playback directly on pygame.mixer.music (R-08)."""
     if not audio_bytes or not ensure_mixer_init():
         return
     with audio_play_lock:
         try:
             sound_stream = io.BytesIO(audio_bytes)
             pygame.mixer.music.load(sound_stream)
+            vol = max(0.0, min(1.0, float(getattr(config, "ROBOT_VOLUME", 45)) / 100.0))
+            pygame.mixer.music.set_volume(vol)
             pygame.mixer.music.play()
             while pygame.mixer.music.get_busy():
                 if abort_event is not None and abort_event.is_set():
@@ -75,6 +114,16 @@ def _raw_play_audio_bytes_sync(audio_bytes: bytes, abort_event: threading.Event 
                 pygame.mixer.music.unload()
             except Exception:
                 pass
+
+
+def _raw_play_audio_bytes_sync(audio_bytes: bytes, abort_event: threading.Event | None = None) -> None:
+    """Low-level thread-safe serialized playback on pygame.mixer.music or external audio sink (R-08)."""
+    if not audio_bytes:
+        return
+    if _external_audio_sink is not None:
+        _external_audio_sink(audio_bytes, abort_event)
+        return
+    _play_pygame_bytes_sync(audio_bytes, abort_event)
 
 
 def play_audio_bytes_sync(
@@ -100,7 +149,12 @@ def play_audio_bytes_sync(
 
 
 def stop_audio_playback() -> None:
-    """Immediately stop any active pygame.mixer playback (R-24)."""
+    """Immediately stop any active external sink or pygame.mixer playback (R-24)."""
+    if _external_audio_stop is not None:
+        try:
+            _external_audio_stop()
+        except Exception:
+            pass
     try:
         if pygame.mixer.get_init():
             pygame.mixer.music.stop()

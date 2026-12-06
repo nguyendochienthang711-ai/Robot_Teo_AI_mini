@@ -3,6 +3,7 @@
 .env.*
 *.env
 !.env.example
+firmware_teo_agent/include/wifi_secrets.h
 
 # Python cache & build
 __pycache__/
@@ -47,3 +48,7 @@ models/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Rust / Cargo build artifacts
+rust_core/target/
+**/*.rs.bk

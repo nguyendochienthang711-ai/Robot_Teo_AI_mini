@@ -40,6 +40,7 @@ _REGISTRY = {
     "dong_ho_tap_trung_pomodoro": ("tools.secretary", "tool_dong_ho_tap_trung_pomodoro"),
     "kiem_tra_suc_khoe_laptop": ("tools.system", "tool_kiem_tra_suc_khoe_laptop"),
     "doi_giong_noi_teo": ("tools.system", "tool_doi_giong_noi_teo"),
+    "dieu_chinh_am_luong_teo": ("tools.system", "tool_dieu_chinh_am_luong_teo"),
     "dieu_khien_co_the_teo": ("tools.system", "tool_dieu_khien_co_the_teo"),
     "di_chuyen_da_huong_omni": ("tools.system", "tool_di_chuyen_da_huong_omni"),
     "doc_va_tom_tat_tai_lieu": ("tools.documents", "tool_doc_va_tom_tat_tai_lieu"),

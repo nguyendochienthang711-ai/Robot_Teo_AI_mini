@@ -319,4 +319,29 @@ TOOLS_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "dieu_chinh_am_luong_teo",
+            "description": "Control or check Teo robot's own speaker volume (0 to 100 percent): set an exact level, increase, decrease, mute, unmute, or inspect current volume.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "thao_tac": {
+                        "type": "string",
+                        "enum": ["dat_muc", "tang", "giam", "tat_tieng", "mo_tieng", "xem"],
+                        "description": "'dat_muc' (set exact percentage), 'tang' (increase), 'giam' (decrease), 'tat_tieng' (mute to 0), 'mo_tieng' (unmute), 'xem' (check current volume).",
+                    },
+                    "muc_phan_tram": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Target volume (0-100) for 'dat_muc', or step change (default 15) for 'tang'/'giam'.",
+                    },
+                },
+                "required": ["thao_tac"],
+            },
+        },
+    },
 ]
